@@ -371,7 +371,10 @@ function validateDate(s) {
   if (s < MIN_DATE) return "Date must be in 2000 or later.";
   return null;
 }
-function validateCategory(c) { return CAT_LABEL[c] ? null : "Choose a category."; }
+// Check against an explicit allow-list. (Don't use CAT_LABEL[c]: plain objects inherit keys
+// like "__proto__" and "toString", which would sneak past and pollute Object.prototype.)
+const CAT_KEYS = new Set(CATEGORIES.map(c => c.key));
+function validateCategory(c) { return typeof c === "string" && CAT_KEYS.has(c) ? null : "Choose a category."; }
 function validateNote(n) {
   if (typeof n !== "string") return "Note must be text.";
   if (n.length > MAX_NOTE) return `Note must be ${MAX_NOTE} characters or fewer.`;

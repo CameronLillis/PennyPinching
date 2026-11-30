@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roommate Ledger — split expenses, settle in the fewest transfers</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a65;
+    --line: #e2e0d8; --accent: #2f5d50; --accent-soft: #e4eee9;
+    --pos: #1f7a4d; --neg: #b3402e; --warn-bg: #fdf0ec;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 28px 20px 8px; max-width: 1120px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: -0.01em; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { max-width: 1120px; margin: 0 auto; padding: 16px 20px 60px;
+    display: grid; grid-template-columns: 360px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  section.card { background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 18px 18px 16px; margin-bottom: 20px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.04em; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+  input[type=text], input[type=number], select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+    font: inherit; background: #fff; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  button { font: inherit; border-radius: 8px; padding: 8px 14px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+  button.secondary { background: #fff; color: var(--accent); }
+  button.danger { background: #fff; color: var(--neg); border-color: var(--neg); }
+  button.link { border: none; background: none; color: var(--muted); padding: 2px 6px;
+    font-weight: 400; text-decoration: underline; }
+  button.link:hover { color: var(--neg); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: 8px; }
+  .checks label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; }
+  .checks-tools { font-size: 12px; margin-top: 4px; }
+  .error { background: var(--warn-bg); color: var(--neg); border-radius: 8px;
+    padding: 8px 10px; font-size: 13px; margin-top: 10px; display: none; }
+  .error.show { display: block; }
+  .notice { background: var(--accent-soft); color: var(--accent); border-radius: 8px;
+    padding: 8px 10px; font-size: 13px; margin-top: 10px; display: none; }
+  .notice.show { display: block; }
+  .people { list-style: none; padding: 0; margin: 10px 0 0; }
+  .people li { display: flex; justify-content: space-between; align-items: center;
+    padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .tile .name { font-weight: 600; }
+  .tile .amt { font-family: var(--mono); font-size: 20px; }
+  .tile .tag { font-size: 12px; color: var(--muted); }
+  .transfer { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--accent-soft); border-radius: 10px; margin-bottom: 8px; font-size: 16px; }
+  .transfer .arrow { color: var(--accent); font-weight: 700; }
+  .transfer .amt { margin-left: auto; font-family: var(--mono); font-weight: 700; }
+  .math { font-family: var(--mono); font-size: 13px; background: #faf9f6;
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+    white-space: pre-wrap; overflow-x: auto; margin: 0; }
+  .pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .empty { color: var(--muted); font-style: italic; }
+  footer { max-width: 1120px; margin: 0 auto; padding: 0 20px 40px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Roommate Ledger</h1>
+  <p>Log shared purchases, see who owes what, and settle up in the fewest possible payments.</p>
+</header>
+
+<main>
+  <!-- ============ LEFT: THE "WEBSITE" (forms) ============ -->
+  <div>
+    <section class="card">
+      <h2>1 · People</h2>
+      <form id="personForm" autocomplete="off" novalidate>
+        <label for="personName">Name</label>
+        <div class="row">
+          <input type="text" id="personName" maxlength="30" placeholder="e.g. Priya">
+          <button type="submit" style="flex:0 0 auto">Add</button>
+        </div>
+        <div class="error" id="personError" role="alert"></div>
+      </form>
+      <ul class="people" id="peopleList"></ul>
+    </section>
+
+    <section class="card">
+      <h2>2 · Log a purchase</h2>
+      <form id="purchaseForm" autocomplete="off" novalidate>
+        <label for="desc">Description</label>
+        <input type="text" id="desc" maxlength="60" placeholder="e.g. Groceries at Trader Joe's">
+        <div class="row">
+          <div>
+            <label for="amount">Amount ($)</label>
+            <input type="text" inputmode="decimal" id="amount" placeholder="42.50">
+          </div>
+          <div>
+            <label for="payer">Paid by</label>
+            <select id="payer"></select>
+          </div>
+        </div>
+        <label>Split equally between</label>
+        <div class="checks" id="splitChecks"></div>
+        <div class="checks-tools">
+          <button type="button" class="link" id="selectAll">select all</button>
+          <button type="button" class="link" id="selectNone">select none</button>
+        </div>
+        <div style="margin-top:12px"><button type="submit" id="addPurchaseBtn">Add purchase</button></div>
+        <div class="error" id="purchaseError" role="alert"></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Data</h2>
+      <p class="small muted" style="margin-top:0">Everything is saved in this browser only (localStorage). Nothing is sent anywhere.</p>
+      <div class="row">
+        <button type="button" class="secondary" id="exportBtn">Export backup (.json)</button>
+        <button type="button" class="secondary" id="importBtn">Import backup…</button>
+      </div>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <div class="row" style="margin-top:8px">
+        <button type="button" class="secondary" id="loadDemo">Load demo data</button>
+        <button type="button" class="danger" id="clearAll">Clear all data</button>
+      </div>
+      <div class="notice" id="dataNotice" role="status"></div>
+      <div class="error" id="storageError" role="alert"></div>
+    </section>
+  </div>
+
+  <!-- ============ RIGHT: THE DASHBOARD ============ -->
+  <div>
+    <section class="card">
+      <h2>Balances</h2>
+      <div class="tiles" id="tiles"></div>
+      <h3>The arithmetic</h3>
+      <div id="balanceTable"></div>
+    </section>
+
+    <section class="card">
+      <h2>Settle up <span class="pill" id="methodPill"></span></h2>
+      <div id="transfers"></div>
+      <h3>How these transfers were worked out</h3>
+      <div id="settleMath"></div>
+    </section>
+
+    <section class="card">
+      <h2>Purchase log</h2>
+      <div id="purchaseLog"></div>
+    </section>
+  </div>
+</main>
+
+<footer>Static page · no server, accounts, or API keys · amounts are stored as whole cents to avoid floating-point rounding errors.</footer>
+
+<script>
+"use strict";
+
+// ALGO START ================================================================
+// Everything between ALGO START and ALGO END is pure logic (no DOM), so it can
+// be tested on its own. All money is integer CENTS.
+
+/** Split `cents` among `n` people as evenly as possible.
+ *  The first (cents % n) people pay one extra cent, so shares always add up exactly. */
+function splitCents(cents, n) {
+  const base = Math.floor(cents / n), extra = cents % n;
+  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+}
+
+/** For each person: total paid, total share of purchases, and net = paid - share.
+ *  Positive net = the group owes them. Negative net = they owe the group. */
+function computeBalances(people, purchases) {
+  const b = Object.create(null);   // plain map: no inherited keys like "__proto__"
+  for (const p of people) b[p.id] = { paid: 0, share: 0, net: 0 };
+  for (const pur of purchases) {
+    if (!b[pur.payer]) continue;
+    b[pur.payer].paid += pur.cents;
+    const shares = splitCents(pur.cents, pur.split.length);
+    pur.split.forEach((id, i) => { if (b[id]) b[id].share += shares[i]; });
+  }
+  for (const id in b) b[id].net = b[id].paid - b[id].share;
+  return b;
+}
+
+/** Settle a list of {id, cents} where cents sum to 0 and none are 0, using the
+ *  simple greedy rule: biggest debtor pays biggest creditor as much as possible.
+ *  Within one group this always uses at most (group size - 1) transfers. */
+function greedySettle(entries) {
+  const cred = entries.filter(e => e.cents > 0).map(e => ({ ...e }));
+  const debt = entries.filter(e => e.cents < 0).map(e => ({ id: e.id, cents: -e.cents }));
+  const transfers = [];
+  while (cred.length && debt.length) {
+    cred.sort((a, b) => b.cents - a.cents);
+    debt.sort((a, b) => b.cents - a.cents);
+    const c = cred[0], d = debt[0];
+    const amt = Math.min(c.cents, d.cents);
+    transfers.push({ from: d.id, to: c.id, cents: amt,
+      fromBefore: d.cents, toBefore: c.cents,
+      fromAfter: d.cents - amt, toAfter: c.cents - amt });
+    c.cents -= amt; d.cents -= amt;
+    if (c.cents === 0) cred.shift();
+    if (d.cents === 0) debt.shift();
+  }
+  return transfers;
+}
+
+/** Largest number of people we run the exact (optimal) search on.
+ *  Cost is about 2^n * n steps: 18 people ≈ 4.7 million, still instant. */
+const MAX_EXACT = 18;
+
+/** Fewest-transfers settlement.
+ *  Key fact: if k people have non-zero balances and we can split them into g
+ *  separate groups that each sum to zero, we need exactly k - g transfers
+ *  (each group of size m settles with m - 1 payments). So minimizing transfers
+ *  = maximizing the number of zero-sum groups. We find that by dynamic
+ *  programming over every subset of people (bitmask DP). */
+function settle(balances) {
+  const entries = Object.keys(balances)
+    .map(id => ({ id, cents: balances[id].net }))
+    .filter(e => e.cents !== 0);
+  const k = entries.length;
+  if (k === 0) return { method: "none", k: 0, groups: [], transfers: [] };
+
+  if (k > MAX_EXACT) {
+    // Too many people for the exact search: fall back to greedy on everyone.
+    return { method: "greedy", k, groups: [entries], transfers: greedySettle(entries) };
+  }
+
+  const full = (1 << k) - 1;
+  const sum = new Int32Array(1 << k);       // sum[mask] = total balance of that subset
+  const dp = new Int8Array(1 << k);         // dp[mask] = most zero-sum groups mask can be cut into
+  const pick = new Int8Array(1 << k);       // which person we removed to get there
+  for (let mask = 1; mask <= full; mask++) {
+    const low = 31 - Math.clz32(mask & -mask);           // index of lowest set bit
+    sum[mask] = sum[mask & (mask - 1)] + entries[low].cents;
+    let best = -1, bestI = 0;
+    for (let i = 0; i < k; i++) {
+      if (mask & (1 << i)) {
+        const v = dp[mask ^ (1 << i)];
+        if (v > best) { best = v; bestI = i; }
+      }
+    }
+    dp[mask] = best + (sum[mask] === 0 ? 1 : 0);
+    pick[mask] = bestI;
+  }
+
+  // Walk back down from the full set, peeling off people one at a time.
+  // Every time the remaining set sums to zero, the people peeled off since
+  // the last such point form one zero-sum group.
+  const groups = [];
+  let mask = full, current = [];
+  while (mask) {
+    const i = pick[mask];
+    current.push(entries[i]);
+    mask ^= (1 << i);
+    if (sum[mask] === 0) { groups.push(current); current = []; }
+  }
+
+  const transfers = [];
+  groups.forEach((g, gi) => greedySettle(g).forEach(t => transfers.push({ ...t, group: gi })));
+  return { method: "exact", k, groups, transfers };
+}
+
+/** Parse a user-typed dollar amount into integer cents, or return an error string. */
+function parseAmount(raw) {
+  const s = String(raw).trim().replace(/^\$/, "").replace(/,/g, "");
+  if (s === "") return { error: "Enter an amount." };
+  if (s.startsWith("-")) return { error: "Amount can't be negative." };
+  if (!/^\d+(\.\d{1,2})?$|^\.\d{1,2}$/.test(s)) return { error: "Amount must be a number like 12 or 12.50 (at most 2 decimals)." };
+  const [whole, frac = ""] = s.split(".");
+  const cents = Number(whole || 0) * 100 + Number((frac + "00").slice(0, 2));
+  if (cents === 0) return { error: "Amount must be more than $0.00." };
+  if (cents > 100000000) return { error: "That's over $1,000,000. Typo?" };
+  return { cents };
+}
+// ALGO END ==================================================================
+
+// ---------- state & storage ----------
+const KEY = "roommate-ledger-v1";
+let state = { people: [], purchases: [] };
+
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;   // ids are only ever letters, digits, _ and -
+const LIMITS = { name: 30, desc: 60, maxCents: 100000000, people: 500, purchases: 100000 };
+
+/** Strictly check data from localStorage or an imported file, and rebuild it
+ *  from scratch with only the fields the app knows about. Returns {state} or {error}.
+ *  Anything unexpected (wrong types, unknown payer, odd ids, huge strings) is rejected
+ *  instead of being trusted. */
+function sanitizeState(raw) {
+  if (!raw || typeof raw !== "object") return { error: "The file isn't a ledger backup." };
+  const src = raw.data && typeof raw.data === "object" ? raw.data : raw;   // accept wrapped or bare
+  if (!Array.isArray(src.people) || !Array.isArray(src.purchases))
+    return { error: "The file is missing the “people” or “purchases” list." };
+  if (src.people.length > LIMITS.people) return { error: `Too many people (max ${LIMITS.people}).` };
+  if (src.purchases.length > LIMITS.purchases) return { error: `Too many purchases (max ${LIMITS.purchases.toLocaleString()}).` };
+
+  const people = [], ids = new Set(), names = new Set();
+  for (const [i, p] of src.people.entries()) {
+    const where = `Person #${i + 1}`;
+    if (!p || typeof p.id !== "string" || !ID_RE.test(p.id)) return { error: `${where} has a missing or invalid id.` };
+    if (typeof p.name !== "string") return { error: `${where} has no name.` };
+    const name = p.name.trim().replace(/\s+/g, " ");
+    if (!name || name.length > LIMITS.name) return { error: `${where}'s name must be 1–${LIMITS.name} characters.` };
+    if (ids.has(p.id)) return { error: `${where} reuses another person's id.` };
+    if (names.has(name.toLowerCase())) return { error: `The name “${name}” appears twice.` };
+    ids.add(p.id); names.add(name.toLowerCase());
+    people.push({ id: p.id, name });
+  }
+
+  const purchases = [], pids = new Set();
+  for (const [i, p] of src.purchases.entries()) {
+    const where = `Purchase #${i + 1}`;
+    if (!p || typeof p.id !== "string" || !ID_RE.test(p.id) || pids.has(p.id)) return { error: `${where} has a missing, invalid or repeated id.` };
+    if (typeof p.desc !== "string" || !p.desc.trim() || p.desc.trim().length > LIMITS.desc) return { error: `${where}'s description must be 1–${LIMITS.desc} characters.` };
+    if (!Number.isInteger(p.cents) || p.cents <= 0 || p.cents > LIMITS.maxCents) return { error: `${where} has an invalid amount (must be whole cents, more than 0).` };
+    if (typeof p.payer !== "string" || !ids.has(p.payer)) return { error: `${where}'s payer isn't in the people list.` };
+    if (!Array.isArray(p.split) || p.split.length === 0) return { error: `${where} isn't split between anyone.` };
+    if (!p.split.every(id => typeof id === "string" && ids.has(id))) return { error: `${where} is split with someone who isn't in the people list.` };
+    if (new Set(p.split).size !== p.split.length) return { error: `${where} lists the same person twice in its split.` };
+    pids.add(p.id);
+    purchases.push({ id: p.id, desc: p.desc.trim(), cents: p.cents, payer: p.payer, split: p.split.slice(),
+      at: Number.isFinite(p.at) ? p.at : Date.now() });
+  }
+  return { state: { people, purchases } };
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return;
+    const res = sanitizeState(JSON.parse(raw));
+    if (res.state) state = res.state;
+    else showError("storageError", "Saved data looked corrupted (" + res.error + "), so it was ignored. Export won't include it; use “Clear all data” to reset.");
+  } catch (e) {
+    showError("storageError", "Couldn't read saved data (" + e.message + "). Changes may not persist.");
+  }
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); hideError("storageError"); }
+  catch (e) { showError("storageError", "Couldn't save — browser storage may be full or disabled (" + e.message + ")."); }
+}
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function money(cents) {
+  const sign = cents < 0 ? "-" : "";
+  const a = Math.abs(cents);
+  return sign + "$" + Math.floor(a / 100).toLocaleString("en-US") + "." + String(a % 100).padStart(2, "0");
+}
+function signed(cents) { return (cents > 0 ? "+" : "") + money(cents); }
+function nameOf(id) { const p = state.people.find(p => p.id === id); return p ? p.name : "(removed)"; }
+function showError(id, msg) { const el = $(id); el.textContent = msg; el.classList.add("show"); }
+function hideError(id) { const el = $(id); el.textContent = ""; el.classList.remove("show"); }
+
+// ---------- people ----------
+$("personForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = $("personName").value.trim().replace(/\s+/g, " ");
+  if (!name) return showError("personError", "Enter a name.");
+  if (name.length > LIMITS.name) return showError("personError", `Keep names to ${LIMITS.name} characters or fewer.`);
+  if (state.people.some(p => p.name.toLowerCase() === name.toLowerCase()))
+    return showError("personError", `“${name}” is already on the list.`);
+  hideError("personError");
+  state.people.push({ id: uid(), name });
+  $("personName").value = "";
+  save(); render();
+  $("personName").focus();
+});
+
+function removePerson(id) {
+  const used = state.purchases.some(p => p.payer === id || p.split.includes(id));
+  if (used) {
+    showError("personError", `${nameOf(id)} is part of logged purchases. Delete those purchases first so the balances stay correct.`);
+    return;
+  }
+  hideError("personError");
+  state.people = state.people.filter(p => p.id !== id);
+  save(); render();
+}
+
+// ---------- purchases ----------
+$("purchaseForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const desc = $("desc").value.trim();
+  const payer = $("payer").value;
+  const split = [...document.querySelectorAll("#splitChecks input:checked")].map(c => c.value);
+  const amt = parseAmount($("amount").value);
+
+  const problems = [];
+  if (state.people.length === 0) problems.push("Add at least one person first.");
+  if (!desc) problems.push("Add a description.");
+  else if (desc.length > LIMITS.desc) problems.push(`Keep the description to ${LIMITS.desc} characters or fewer.`);
+  if (amt.error) problems.push(amt.error);
+  if (!payer || !state.people.some(p => p.id === payer)) problems.push("Choose who paid.");
+  if (split.length === 0) problems.push("Pick at least one person to split it between.");
+  if (problems.length) return showError("purchaseError", problems.join(" "));
+
+  hideError("purchaseError");
+  state.purchases.push({ id: uid(), desc, cents: amt.cents, payer, split, at: Date.now() });
+  $("desc").value = ""; $("amount").value = "";
+  save(); render();
+  $("desc").focus();
+});
+
+function removePurchase(id) {
+  state.purchases = state.purchases.filter(p => p.id !== id);
+  save(); render();
+}
+
+$("selectAll").addEventListener("click", () => document.querySelectorAll("#splitChecks input").forEach(c => c.checked = true));
+$("selectNone").addEventListener("click", () => document.querySelectorAll("#splitChecks input").forEach(c => c.checked = false));
+
+$("clearAll").addEventListener("click", () => {
+  if (!confirm("Delete all people and purchases saved in this browser? This can't be undone.")) return;
+  try { localStorage.removeItem(KEY); } catch (e) {}
+  state = { people: [], purchases: [] };
+  hideError("storageError"); hideError("personError"); hideError("purchaseError"); hideNotice();
+  render();
+});
+
+$("loadDemo").addEventListener("click", () => {
+  if ((state.people.length || state.purchases.length) &&
+      !confirm("Replace your current data with demo data?")) return;
+  const ids = ["a", "b", "c", "d", "e"].map(() => uid());
+  const [A, B, C, D, E] = ids;
+  state = {
+    people: [{ id: A, name: "Ana" }, { id: B, name: "Ben" }, { id: C, name: "Cy" }, { id: D, name: "Dee" }, { id: E, name: "Eli" }],
+    purchases: [
+      { id: uid(), desc: "Costco run", cents: 12000, payer: A, split: [A, B, C, D], at: Date.now() },
+      { id: uid(), desc: "Internet (Nov)", cents: 7500, payer: B, split: [A, B, C, D, E], at: Date.now() },
+      { id: uid(), desc: "Pizza night", cents: 4800, payer: C, split: [B, C, E], at: Date.now() },
+      { id: uid(), desc: "Cleaning supplies", cents: 2299, payer: D, split: [A, B, C, D, E], at: Date.now() },
+      { id: uid(), desc: "Concert tickets", cents: 9000, payer: E, split: [D, E], at: Date.now() },
+    ],
+  };
+  save(); render();
+});
+
+// ---------- rendering ----------
+function render() {
+  const { people, purchases } = state;
+
+  // People list
+  $("peopleList").innerHTML = people.length
+    ? people.map(p => `<li><span>${esc(p.name)}</span><button class="link" data-rm-person="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">remove</button></li>`).join("")
+    : `<li class="empty">No one yet — add your roommates.</li>`;
+
+  // Payer select + split checkboxes (keep current choices where possible)
+  const prevPayer = $("payer").value;
+  const prevChecked = new Set([...document.querySelectorAll("#splitChecks input:checked")].map(c => c.value));
+  const firstRender = !$("splitChecks").dataset.init;
+  $("payer").innerHTML = `<option value="">— choose —</option>` +
+    people.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  if (people.some(p => p.id === prevPayer)) $("payer").value = prevPayer;
+  $("splitChecks").innerHTML = people.length
+    ? people.map(p => {
+        const knownBefore = $("splitChecks").dataset.known?.split(",").includes(p.id);
+        const checked = firstRender || !knownBefore || prevChecked.has(p.id);
+        return `<label><input type="checkbox" value="${esc(p.id)}" ${checked ? "checked" : ""}> ${esc(p.name)}</label>`;
+      }).join("")
+    : `<span class="empty small">Add people above first.</span>`;
+  $("splitChecks").dataset.init = "1";
+  $("splitChecks").dataset.known = people.map(p => p.id).join(",");
+  $("addPurchaseBtn").disabled = people.length === 0;
+
+  // Balances
+  const bal = computeBalances(people, purchases);
+  $("tiles").innerHTML = people.length ? people.map(p => {
+    const n = bal[p.id].net;
+    const cls = n > 0 ? "pos" : n < 0 ? "neg" : "";
+    const tag = n > 0 ? "is owed" : n < 0 ? "owes" : "all square";
+    return `<div class="tile"><div class="name">${esc(p.name)}</div><div class="amt ${cls}">${signed(n)}</div><div class="tag">${tag}</div></div>`;
+  }).join("") : `<p class="empty">Balances appear once you add people.</p>`;
+
+  if (people.length) {
+    let tp = 0, ts = 0, tn = 0;
+    const rows = people.map(p => {
+      const b = bal[p.id]; tp += b.paid; ts += b.share; tn += b.net;
+      const cls = b.net > 0 ? "pos" : b.net < 0 ? "neg" : "";
+      return `<tr><td>${esc(p.name)}</td><td class="num">${money(b.paid)}</td><td class="num">− ${money(b.share)}</td><td class="num ${cls}">= ${signed(b.net)}</td></tr>`;
+    }).join("");
+    $("balanceTable").innerHTML = `<table>
+      <thead><tr><th>Person</th><th class="num">Paid</th><th class="num">Fair share</th><th class="num">Net balance</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><th>Total</th><td class="num">${money(tp)}</td><td class="num">− ${money(ts)}</td><td class="num">= ${signed(tn)}</td></tr></tfoot>
+    </table>
+    <p class="small muted">Net = what you paid − your share of everything you were part of. The nets always add up to $0.00 ${tn === 0 ? "✓" : "✗ (something is wrong!)"}. When a purchase doesn't divide evenly, the first people in its split pay one extra cent.</p>`;
+  } else $("balanceTable").innerHTML = "";
+
+  // Settle up
+  const res = settle(bal);
+  renderSettle(res, bal);
+
+  // Purchase log
+  $("purchaseLog").innerHTML = purchases.length ? `<table>
+    <thead><tr><th>What</th><th>Paid by</th><th>Split between</th><th class="num">Amount</th><th class="num">Each</th><th></th></tr></thead>
+    <tbody>${purchases.slice().reverse().map(p => {
+      const shares = splitCents(p.cents, p.split.length);
+      const each = shares[0] === shares[shares.length - 1] ? money(shares[0]) : `${money(shares[shares.length - 1])}–${money(shares[0])}`;
+      return `<tr><td>${esc(p.desc)}</td><td>${esc(nameOf(p.payer))}</td><td>${p.split.map(id => esc(nameOf(id))).join(", ")}</td>
+        <td class="num">${money(p.cents)}</td><td class="num">${each}</td>
+        <td><button class="link" data-rm-purchase="${esc(p.id)}" aria-label="Delete ${esc(p.desc)}">delete</button></td></tr>`;
+    }).join("")}</tbody></table>` : `<p class="empty">No purchases yet.</p>`;
+}
+
+function renderSettle(res, bal) {
+  const pill = $("methodPill");
+  if (res.method === "none") {
+    pill.textContent = "";
+    $("transfers").innerHTML = `<p class="empty">Everyone is square — no payments needed.</p>`;
+    $("settleMath").innerHTML = `<p class="small muted">Once someone's balance isn't zero, the steps will show here.</p>`;
+    return;
+  }
+  pill.textContent = res.method === "exact" ? "optimal" : "greedy (large group)";
+
+  $("transfers").innerHTML = res.transfers.map(t =>
+    `<div class="transfer"><strong>${esc(nameOf(t.from))}</strong><span class="arrow">pays →</span><strong>${esc(nameOf(t.to))}</strong><span class="amt">${money(t.cents)}</span></div>`
+  ).join("") + `<p class="small muted">${res.transfers.length} payment${res.transfers.length === 1 ? "" : "s"} settles everyone.</p>`;
+
+  const lines = [];
+  const k = res.k, g = res.groups.length;
+  lines.push(`Step 1 — Who still has a non-zero balance?  k = ${k}`);
+  res.groups.flat().forEach(e => lines.push(`   ${nameOf(e.id).padEnd(14)} ${signed(e.cents).padStart(12)}`));
+  lines.push("");
+  if (res.method === "exact") {
+    lines.push(`Step 2 — Split them into as many groups as possible that each add up to $0.00.`);
+    lines.push(`   (Checked all ${(2 ** k - 1).toLocaleString()} subsets of these ${k} people.)  Best: g = ${g} group${g === 1 ? "" : "s"}`);
+    res.groups.forEach((grp, i) => {
+      const parts = grp.map(e => `${nameOf(e.id)} ${signed(e.cents)}`).join("  +  ");
+      lines.push(`   Group ${i + 1}: ${parts}  =  $0.00`);
+    });
+    lines.push("");
+    lines.push(`Step 3 — Each group of m people needs m − 1 payments, so the total is`);
+    lines.push(`   k − g = ${k} − ${g} = ${k - g} payment${k - g === 1 ? "" : "s"}  (no plan can use fewer).`);
+  } else {
+    lines.push(`Step 2 — More than ${MAX_EXACT} people have balances, so checking every subset`);
+    lines.push(`   would be too slow. Using the greedy rule instead: at most k − 1 = ${k - 1} payments,`);
+    lines.push(`   which is usually but not always the minimum.`);
+  }
+  lines.push("");
+  lines.push(`Step ${res.method === "exact" ? 4 : 3} — Inside each group, the biggest debtor pays the biggest creditor as much as possible:`);
+  res.transfers.forEach((t, i) => {
+    const grp = res.method === "exact" && g > 1 ? `[group ${t.group + 1}] ` : "";
+    lines.push(`   ${i + 1}. ${grp}${nameOf(t.from)} owes ${money(t.fromBefore)}, ${nameOf(t.to)} is owed ${money(t.toBefore)}`);
+    lines.push(`      → ${nameOf(t.from)} pays ${money(t.cents)} (the smaller of the two)`);
+    lines.push(`      → ${nameOf(t.from)} now owes ${money(t.fromAfter)}, ${nameOf(t.to)} is still owed ${money(t.toAfter)}`);
+  });
+  $("settleMath").innerHTML = `<pre class="math">${esc(lines.join("\n"))}</pre>`;
+}
+
+// ---------- export / import ----------
+function showNotice(msg) { const el = $("dataNotice"); el.textContent = msg; el.classList.add("show"); }
+function hideNotice() { const el = $("dataNotice"); el.textContent = ""; el.classList.remove("show"); }
+
+$("exportBtn").addEventListener("click", () => {
+  hideError("storageError");
+  const backup = { app: "roommate-ledger", version: 1, exportedAt: new Date().toISOString(),
+    people: state.people, purchases: state.purchases };
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const d = new Date();
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  a.href = url; a.download = `roommate-ledger-${stamp}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showNotice(`Exported ${state.people.length} people and ${state.purchases.length} purchases.`);
+});
+
+$("importBtn").addEventListener("click", () => { $("importFile").value = ""; $("importFile").click(); });
+
+$("importFile").addEventListener("change", async () => {
+  const file = $("importFile").files[0];
+  if (!file) return;
+  hideNotice(); hideError("storageError");
+  if (file.size > 5 * 1024 * 1024) return showError("storageError", "That file is over 5 MB, which is too big to be a ledger backup.");
+  let parsed;
+  try { parsed = JSON.parse(await file.text()); }
+  catch (e) { return showError("storageError", "Couldn't read that file as JSON. Is it a backup exported from this page?"); }
+  const res = sanitizeState(parsed);
+  if (res.error) return showError("storageError", "Import cancelled: " + res.error + " Your current data was not changed.");
+  const n = res.state;
+  if ((state.people.length || state.purchases.length) &&
+      !confirm(`Replace your current ${state.people.length} people and ${state.purchases.length} purchases ` +
+               `with ${n.people.length} people and ${n.purchases.length} purchases from “${file.name}”?`)) return;
+  state = n;
+  hideError("personError"); hideError("purchaseError");
+  save(); render();
+  showNotice(`Imported ${n.people.length} people and ${n.purchases.length} purchases from “${file.name}”.`);
+});
+
+// Event delegation for remove/delete buttons
+document.addEventListener("click", e => {
+  const t = e.target;
+  if (t.dataset.rmPerson) removePerson(t.dataset.rmPerson);
+  if (t.dataset.rmPurchase) removePurchase(t.dataset.rmPurchase);
+});
+
+load();
+render();
+</script>
+</body>
+</html>

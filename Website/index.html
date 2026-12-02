@@ -23,6 +23,8 @@
     --c-coffee:    #f47230;  /* orange */
     --c-leisure:   #00b894;  /* aqua   */
     --c-other:     #f2a600;  /* yellow */
+    --c-groceries: #ee7fac;  /* magenta */
+    --c-small:     #008a17;  /* green */
     --invest: #6a4ce2;
     --radius: 10px;
     color-scheme: light dark;
@@ -42,6 +44,8 @@
       --c-coffee:    #e76624;
       --c-leisure:   #00a888;
       --c-other:     #d28e05;
+      --c-groceries: #e24d8b;
+      --c-small:     #0aac23;
       --invest: #9887ef;
     }
   }
@@ -141,12 +145,29 @@
   .note-cell { text-align: left; max-width: 240px; overflow-wrap: anywhere; color: var(--text-2); }
   .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   footer { color: var(--text-2); font-size: 0.82rem; padding-bottom: 30px; }
+  /* bank import review dialog */
+  dialog#bank-dialog {
+    width: min(980px, 96vw); max-height: 90vh; padding: 0; border: 1px solid var(--border);
+    border-radius: var(--radius); background: var(--surface); color: var(--text);
+  }
+  dialog#bank-dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  .dlg-body { padding: 18px; overflow: auto; flex: 1; }
+  .dlg-foot { display: flex; gap: 8px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--border); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .bank-table th, .bank-table td { padding: 6px; font-size: .88rem; vertical-align: middle; }
+  .bank-table td.l, .bank-table th.l { text-align: left; }
+  .bank-table select { width: auto; padding: 4px 6px; }
+  .why { color: var(--text-2); font-size: .8rem; text-align: left; }
+  .pill { font-size: .75rem; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); color: var(--text-2); margin-left: 6px; white-space: nowrap; }
+  .bank-section { margin-top: 14px; }
+  .bank-section > summary { font-weight: 600; color: var(--text); font-size: .95rem; }
+  .read-info { font-size: .88rem; margin: 6px 0 0; padding-left: 18px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Small Spends, Big Picture</h1>
-  <p class="sub">Log the little purchases, see what they add up to, and what that money could have become.</p>
+  <h1>Dashboard</h1>
 </header>
  
 <main>
@@ -189,7 +210,27 @@
           <button type="button" id="btn-clear" class="danger">Clear all…</button>
         </div>
         <div id="data-status" class="status" role="status" aria-live="polite"></div>
+        <h3>Import from your bank</h3>
+        <p class="sub" style="font-size:.88rem">Download transactions from your bank's website as CSV, OFX/QFX or JSON, then pick the file here. It's read only in this browser. You review everything before it's added, and it's added to (not replacing) your log.</p>
+        <div class="row" style="margin-top:10px">
+          <button type="button" id="btn-bank">Import bank file…</button>
+          <input type="file" id="file-bank" accept=".csv,.tsv,.txt,.json,.ofx,.qfx,text/csv,application/json" class="visually-hidden" tabindex="-1" aria-hidden="true">
+        </div>
+        <div id="bank-status" class="status" role="status" aria-live="polite"></div>
+        <details class="bank-section" id="rules-box">
+          <summary id="rules-summary">Remembered merchants (0)</summary>
+          <div id="rules-list"></div>
+        </details>
       </section>
+
+      <dialog id="bank-dialog" aria-labelledby="bank-title">
+        <div class="dlg-body" id="bank-body"></div>
+        <div class="dlg-foot">
+          <span id="bank-count" class="sub" style="margin-right:auto"></span>
+          <button type="button" id="bank-cancel">Cancel</button>
+          <button type="button" id="bank-confirm" class="primary" style="width:auto;margin:0">Add purchases</button>
+        </div>
+      </dialog>
     </div>
  
     <!-- ========== RIGHT COLUMN: DASHBOARD ========== -->
@@ -292,6 +333,8 @@ const CATEGORIES = [
   { key: "coffee",    label: "Coffee" },
   { key: "leisure",   label: "Leisure" },
   { key: "other",     label: "Other" },
+  { key: "groceries", label: "Groceries" },
+  { key: "small",     label: "Small (under $5)" },
 ];
 const CAT_LABEL = Object.fromEntries(CATEGORIES.map(c => [c.key, c.label]));
 const STORAGE_KEY = "smallSpendsBigPicture.v1";  // specific name: GitHub Pages project sites share one origin
@@ -762,7 +805,8 @@ function deleteEntry(id) {
  
 /* ------------------------- export / import / clear ------------------------- */
 function exportJson() {
-  const data = { app: "small-spends-big-picture", version: 1, exportedAt: new Date().toISOString(), entries };
+  const data = { app: "small-spends-big-picture", version: 1, exportedAt: new Date().toISOString(), entries,
+    merchantRules: [...merchantRules.values()] };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = el("a", { href: url, download: `spending-backup-${todayStr()}.json` });
@@ -791,11 +835,16 @@ function importJson(file) {
     }
     const skipped = list.length - clean.length;
     if (clean.length === 0) { setStatus("data-status", `No valid purchases in that file (${skipped} skipped).`, "err"); return; }
-    const msg = `Import ${clean.length} purchase${clean.length === 1 ? "" : "s"}` + (skipped ? ` (${skipped} invalid row${skipped === 1 ? "" : "s"} will be skipped)` : "") +
+    const newRules = new Map();
+    if (data && !Array.isArray(data) && Array.isArray(data.merchantRules))
+      for (const r of data.merchantRules.slice(-MAX_RULES)) { const c = cleanRule(r); if (c) newRules.set(c.key, c); }
+    const msg = `Import ${clean.length} purchase${clean.length === 1 ? "" : "s"}` +
+      (newRules.size ? ` and ${newRules.size} remembered merchant${newRules.size === 1 ? "" : "s"}` : "") + (skipped ? ` (${skipped} invalid row${skipped === 1 ? "" : "s"} will be skipped)` : "") +
       `?\n\nThis REPLACES the ${entries.length} purchase${entries.length === 1 ? "" : "s"} currently saved. Export first if you want to keep them.`;
     if (!confirm(msg)) { setStatus("data-status", "Import cancelled.", ""); return; }
     const before = entries;
     entries = clean;
+    if (newRules.size) { merchantRules = newRules; saveRules(); renderRules(); }
     if (!save()) { entries = before; return; }
     setStatus("data-status", `Imported ${clean.length} purchase${clean.length === 1 ? "" : "s"}` + (skipped ? `; skipped ${skipped} invalid.` : "."), "ok");
     renderAll();
@@ -812,6 +861,670 @@ function clearAll() {
   renderAll();
 }
  
+/* =====================================================================
+   BANK IMPORT · KEYWORD RULES (editable)
+   ---------------------------------------------------------------------
+   Each transaction's description is uppercased and punctuation becomes
+   spaces before matching ("CHICK-FIL-A #03687" → "CHICK FIL A 03687").
+   A keyword matches whole words, with an optional trailing S
+   ("MCDONALD" matches "MCDONALDS" and "MCDONALD'S"). All brand lists are
+   checked before any generic word, so "TACO BELL" wins over "TACO".
+   Anything that matches nothing is still shown, unticked, so you decide.
+   ===================================================================== */
+const BANK_RULES = [
+  { category: "fast_food",
+    brands: ["MCDONALD", "BURGER KING", "WENDY", "TACO BELL", "CHICK-FIL-A", "JACK IN THE BOX", "IN-N-OUT",
+      "SONIC DRIVE", "CARL'S JR", "CARLS JR", "HARDEE", "KFC", "POPEYES", "SUBWAY", "CHIPOTLE", "PANDA EXPRESS",
+      "DOMINO", "PIZZA HUT", "PAPA JOHN", "LITTLE CAESAR", "FIVE GUYS", "WHATABURGER", "RAISING CANE", "CANE'S",
+      "DEL TACO", "EL POLLO LOCO", "WINGSTOP", "ARBY", "JIMMY JOHN", "JERSEY MIKE", "FIREHOUSE SUB", "QDOBA",
+      "SHAKE SHACK", "DAIRY QUEEN", "CULVER", "ZAXBY", "BOJANGLES", "WHITE CASTLE", "CHURCH'S CHICKEN", "PANERA",
+      "CHECKERS", "HABIT BURGER", "FATBURGER", "SMASHBURGER", "STEAK N SHAKE", "KRISPY KREME", "CINNABON",
+      "AUNTIE ANNE", "JOLLIBEE", "BLAZE PIZZA", "MOD PIZZA", "CRUMBL",
+      // food delivery apps
+      "DOORDASH", "UBER EATS", "UBEREATS", "GRUBHUB", "POSTMATES", "SEAMLESS"],
+    generic: ["TACO", "TAQUERIA", "BURGER", "PIZZA", "PIZZERIA", "WING", "DRIVE THRU", "DRIVE IN", "FAST FOOD",
+      "HOT DOG", "DONUT", "FRIED CHICKEN"] },
+  { category: "coffee",   // coffee & drink shops
+    brands: ["STARBUCKS", "DUTCH BROS", "DUNKIN", "PEET'S", "COFFEE BEAN", "TIM HORTON", "PHILZ", "BLUE BOTTLE",
+      "CARIBOU", "BIGGBY", "SCOOTER'S COFFEE", "BLACK RIFLE", "KUNG FU TEA", "GONG CHA", "SHARETEA", "7 LEAVES",
+      "JAMBA", "TROPICAL SMOOTHIE", "SMOOTHIE KING", "SWIG"],
+    generic: ["COFFEE", "CAFE", "ESPRESSO", "BOBA", "BUBBLE TEA", "TEA HOUSE", "ROASTER", "ROASTERY"] },
+  { category: "leisure",
+    brands: [
+      // streaming & subscriptions
+      "NETFLIX", "HULU", "SPOTIFY", "DISNEY PLUS", "DISNEYPLUS", "HBO MAX", "HBOMAX", "PARAMOUNT", "PEACOCK",
+      "CRUNCHYROLL", "YOUTUBE PREMIUM", "YOUTUBEPREMIUM", "SIRIUSXM", "AUDIBLE", "TWITCH", "PATREON",
+      // games
+      "STEAMGAMES", "STEAM PURCHASE", "STEAM GAMES", "VALVE", "PLAYSTATION", "PSN", "XBOX", "NINTENDO",
+      "EPIC GAMES", "ROBLOX", "RIOT GAMES", "BLIZZARD", "GAMESTOP",
+      // movies, events, going out
+      "AMC", "REGAL", "CINEMARK", "HARKINS", "ALAMO DRAFTHOUSE", "FANDANGO", "ATOM TICKETS", "TICKETMASTER",
+      "LIVE NATION", "LIVENATION", "STUBHUB", "SEATGEEK", "VIVID SEATS", "EVENTBRITE", "AXS",
+      "DAVE & BUSTER", "TOPGOLF", "MAIN EVENT", "ROUND1", "BOWLERO",
+      // betting & alcohol
+      "DRAFTKINGS", "FANDUEL", "BETMGM", "PRIZEPICKS", "TOTAL WINE", "BEVMO"],
+    generic: ["BAR", "PUB", "TAVERN", "SALOON", "BREWERY", "BREWING", "TAPROOM", "LOUNGE", "NIGHTCLUB",
+      "CINEMA", "THEATER", "THEATRE", "ARCADE", "BOWLING", "CASINO", "LIQUOR", "SPIRITS", "VAPE",
+      "SMOKE SHOP", "TOBACCO", "HOOKAH", "KARAOKE"] },
+  { category: "groceries",
+    brands: ["WALMART", "WAL-MART", "WM SUPERCENTER", "SMITH'S", "SMITHS FOOD", "ALBERTSONS", "VONS", "SAFEWAY",
+      "KROGER", "RALPHS", "FRY'S FOOD", "FRYS FOOD", "TRADER JOE", "WHOLE FOODS", "WHOLEFDS", "SPROUTS", "WINCO",
+      "COSTCO", "SAM'S CLUB", "SAMS CLUB", "ALDI", "FOOD 4 LESS", "SMART & FINAL", "GROCERY OUTLET", "STATER BROS",
+      "PUBLIX", "H-E-B", "HEB", "MEIJER", "FOOD LION", "99 RANCH", "H MART", "CARDENAS", "MARIANA'S", "LIDL"],
+    generic: ["GROCERY", "GROCERIES", "SUPERMARKET", "SUPERMERCADO"] },
+  { category: "other",    // impulse buys
+    brands: ["SHEIN", "TEMU", "VENDING", "CANTEEN"],
+    generic: [] },
+];
+// If your bank adds its own category column, these map it to the app's categories (used only
+// when no keyword above matched). Checked top to bottom, so groceries win over "Food & Drink".
+const BANK_CATEGORY_HINTS = [
+  { re: /grocer|supermarket/i, category: "groceries" },
+  { re: /fast ?food|quick ?serv/i, category: "fast_food" },
+  { re: /coffee|cafe/i, category: "coffee" },
+  { re: /restaurant|dining|food (and|&) drink|food and drink|eating out|takeout/i, category: "fast_food" },
+  { re: /entertainment|recreation|gaming|movie|music|streaming|nightlife|\bbars?\b|alcohol|gambl|amusement/i, category: "leisure" },
+];
+// Rows whose description contains any of these are skipped as "not a purchase".
+const NOT_A_PURCHASE = ["TRANSFER", "XFER", "ZELLE", "VENMO", "CASH APP", "CASHAPP", "APPLE CASH", "QUICKPAY",
+  "ATM", "CASH WITHDRAWAL", "PAYMENT THANK YOU", "AUTOPAY", "AUTO PAY", "AUTOMATIC PAYMENT", "ONLINE PAYMENT",
+  "ONLINE PMT", "MOBILE PMT", "MOBILE PAYMENT", "EPAY", "CRD PMT", "CARD PMT", "CREDIT CARD PAYMENT",
+  "CARD PAYMENT", "LOAN PAYMENT", "BILL PAY", "DIRECT DEP", "DIRECT DEPOSIT", "PAYROLL", "DEPOSIT", "REFUND",
+  "RETURN", "REVERSAL", "INTEREST", "DIVIDEND", "OVERDRAFT", "SERVICE CHARGE", "MONTHLY FEE", "MAINTENANCE FEE"];
+// Small purchases: anything under this amount goes to "Small (under $5)", unless a keyword
+// already matched one of the keepIfMatched categories (so a $4.50 Starbucks stays Coffee).
+// To make the rule apply to everything, set keepIfMatched: [].
+const SMALL_PURCHASE = { underCents: 500, category: "small", keepIfMatched: ["coffee", "fast_food", "leisure"] };
+const MAX_BANK_ROWS = 10000;
+/* ================= end of editable bank import rules ================= */
+
+const normText = s => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const kwRe = kw => new RegExp("(?:^| )" + escRe(normText(kw)) + "S?(?= |$)");
+const COMPILED_RULES = BANK_RULES.map(r => ({ category: r.category,
+  brands: r.brands.map(k => [k, kwRe(k)]), generic: r.generic.map(k => [k, kwRe(k)]) }));
+const COMPILED_SKIPS = NOT_A_PURCHASE.map(k => [k, kwRe(k)]);
+
+class BankError extends Error {}
+
+/* ---- reading the file into a plain table: { kind, headers[], rows[{n, cells[], malformed, repaired}] } ---- */
+function splitLines(text) {
+  return text.replace(/^﻿/, "").split(/\r\n|\n|\r/).map((t, i) => ({ t, n: i + 1 })).filter(l => l.t.trim() !== "");
+}
+// One CSV line, quote-aware ("a, b" stays one cell; "" is an escaped quote). Lines are parsed one
+// at a time, so a broken quote can only damage its own row, never the rest of the file.
+function parseCsvLine(line, delim) {
+  const out = []; let cur = "", q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"' && cur.trim() === "") { q = true; cur = ""; }
+    else if (ch === delim) { out.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+const naiveSplit = (line, delim) => line.split(delim).map(s => s.trim().replace(/^"+|"+$/g, "").trim());
+function detectDelimiter(lines) {
+  let best = ",", bestScore = -1;
+  for (const d of [",", ";", "\t", "|"]) {
+    const score = lines.slice(0, 10).reduce((s, l) => s + l.t.split(d).length - 1, 0);
+    if (score > bestScore) { best = d; bestScore = score; }
+  }
+  return best;
+}
+
+const normHeader = h => String(h ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const SYN = {
+  date:     ["transaction date", "trans date", "trans dt", "purchase date", "authorized date", "started date", "date",
+             "posting date", "posted date", "post date", "booking date", "value date", "effective date", "completed date", "settlement date"],
+  desc:     ["merchant name", "merchant", "payee", "payee name", "description", "transaction description", "original description",
+             "name", "memo", "narrative", "details", "transaction details", "counterparty", "description 1", "description 2"],
+  amount:   ["amount", "transaction amount", "amount usd", "amt", "trnamt", "billing amount", "amount in usd", "value"],
+  debit:    ["debit", "debits", "debit amount", "withdrawal", "withdrawals", "withdrawal amount", "money out", "paid out", "outflow", "charge", "charges", "spent", "amount debit"],
+  credit:   ["credit", "credits", "credit amount", "deposit", "deposits", "deposit amount", "money in", "paid in", "inflow", "amount credit"],
+  type:     ["transaction type", "type", "credit debit indicator", "debit credit", "debit credit indicator", "dr cr", "cr dr", "trntype", "transaction", "details"],
+  status:   ["status", "transaction status", "pending", "state"],
+  category: ["category", "transaction category", "merchant category", "spending category", "personal finance category primary", "category primary"],
+};
+// Columns the importer refuses to read at all, even if a name looks like a match.
+const NEVER_READ = /balance|account|acct|card n|card number|routing|check|slip|reference|ref no|zip|address|city|country|phone|iban|sort code|\bid\b/;
+const isKnownHeader = h => Object.values(SYN).some(list => list.includes(h)) || /date|amount|description|merchant|payee/.test(h);
+
+function tableFromCsv(text) {
+  const lines = splitLines(text);
+  if (!lines.length) throw new BankError("The file is empty.");
+  const delim = detectDelimiter(lines);
+  let headerAt = -1, best = 1;
+  for (let i = 0; i < Math.min(30, lines.length); i++) {
+    const score = parseCsvLine(lines[i].t, delim).filter(c => isKnownHeader(normHeader(c))).length;
+    if (score > best) { best = score; headerAt = i; }
+  }
+  const dataLines = lines.slice(headerAt + 1);
+  let width;
+  let headers = null;
+  if (headerAt >= 0) { headers = parseCsvLine(lines[headerAt].t, delim); width = headers.length; }
+  else {   // no header row: use the most common cell count
+    const counts = {};
+    for (const l of dataLines.slice(0, 50)) { const w = parseCsvLine(l.t, delim).length; counts[w] = (counts[w] || 0) + 1; }
+    width = Number(Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]);
+  }
+  if (dataLines.length > MAX_BANK_ROWS) throw new BankError(`That file has ${dataLines.length} rows; the limit is ${MAX_BANK_ROWS}. Export a shorter date range.`);
+  const rows = dataLines.map(l => {
+    let cells = parseCsvLine(l.t, delim), repaired = false, malformed = false;
+    if (cells.length > width && cells.slice(width).every(c => c === "")) cells = cells.slice(0, width);
+    if (cells.length !== width) {
+      const alt = naiveSplit(l.t, delim);           // fallback for a stray/unbalanced quote
+      if (alt.length === width) { cells = alt; repaired = true; } else malformed = true;
+    }
+    return { n: l.n, cells, malformed, repaired };
+  });
+  const delimName = { ",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe" }[delim];
+  return { kind: `CSV (${delimName}-separated)`, headers, headerLine: headerAt >= 0 ? lines[headerAt].n : null, rows, width };
+}
+
+// JSON: look at every list of objects in the file (top level, or under "transactions", "data", ...)
+// and pick the one that looks most like transactions: records with date- and amount-like keys.
+function findRecordArray(data) {
+  let best = null, bestScore = 0;
+  const visit = (v, depth) => {
+    if (Array.isArray(v)) {
+      const recs = v.filter(x => x && typeof x === "object" && !Array.isArray(x));
+      if (recs.length) {
+        const keys = recs.slice(0, 20).flatMap(r => Object.keys(r).map(normHeader));
+        const score = (keys.some(k => /date/.test(k)) ? 2 : 0) + (keys.some(k => /amount|amt|debit|credit/.test(k)) ? 2 : 0) + recs.length / 1e6;
+        if (score > bestScore) { best = v; bestScore = score; }
+      }
+    } else if (v && typeof v === "object" && depth < 3) for (const x of Object.values(v)) visit(x, depth + 1);
+  };
+  visit(data, 0);
+  return best;
+}
+// Flatten nested objects into "a.b" keys. A Map is used so a key like "__proto__" is just a key.
+function flatten(obj, prefix = "", out = new Map(), depth = 0) {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? prefix + "." + k : k;
+    if (v && typeof v === "object" && !Array.isArray(v) && depth < 2) flatten(v, key, out, depth + 1);
+    else if (!Array.isArray(v)) out.set(key, v);
+  }
+  return out;
+}
+function tableFromRecords(records, kind) {
+  if (records.length > MAX_BANK_ROWS) throw new BankError(`That file has ${records.length} transactions; the limit is ${MAX_BANK_ROWS}.`);
+  const flat = records.map(r => (r && typeof r === "object" && !Array.isArray(r)) ? flatten(r) : new Map());
+  const headers = [];
+  for (const m of flat) for (const k of m.keys()) if (!headers.includes(k) && headers.length < 100) headers.push(k);
+  return { kind, headers, headerLine: null, rows: flat.map((m, i) => ({ n: i + 1, cells: headers.map(h => m.get(h)), malformed: false, repaired: false })) };
+}
+function tableFromJson(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new BankError("That file isn't valid JSON."); }
+  const recs = findRecordArray(data);
+  if (!recs) throw new BankError("Couldn't find a list of transactions in that JSON file.");
+  if (recs.some(r => r && typeof r === "object" && "amountCents" in r))
+    throw new BankError("This looks like a backup from this app. Use “Import JSON” above for backups.");
+  return tableFromRecords(recs, "JSON");
+}
+// OFX / QFX (Quicken / Money format many US banks offer).
+function tableFromOfx(text) {
+  const chunks = text.split(/<STMTTRN>/i).slice(1).map(c => c.split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0]);
+  if (!chunks.length) throw new BankError("No transactions found in that OFX/QFX file.");
+  const tag = (c, t) => { const m = c.match(new RegExp("<" + t + ">([^<\\r\\n]*)", "i")); return m ? m[1].trim() : ""; };
+  const recs = chunks.map(c => ({ "trntype": tag(c, "TRNTYPE"), "transaction date": tag(c, "DTUSER"), "posted date": tag(c, "DTPOSTED"),
+    "amount": tag(c, "TRNAMT"), "name": tag(c, "NAME"), "memo": tag(c, "MEMO") }));
+  return tableFromRecords(recs, "OFX/QFX");
+}
+
+/* ---- deciding which column means what ---- */
+function looksLikeTypeColumn(rows, idx) {
+  const vals = rows.slice(0, 100).map(r => String(r.cells[idx] ?? "").trim()).filter(Boolean);
+  return vals.length > 0 && vals.filter(v => v.length <= 20 && !/\d/.test(v)).length / vals.length >= 0.8;
+}
+function mapColumns(table) {
+  const H = table.headers.map(normHeader);
+  const used = new Set();
+  const ok = i => i >= 0 && !used.has(i) && !NEVER_READ.test(H[i]);
+  const pick = (role, check) => {
+    for (const syn of SYN[role]) { const i = H.findIndex((h, j) => h === syn && ok(j) && (!check || check(j))); if (i >= 0) { used.add(i); return i; } }
+    return null;
+  };
+  const pickAll = role => { const out = []; for (const syn of SYN[role]) H.forEach((h, j) => { if (h === syn && ok(j) && !out.includes(j)) { out.push(j); used.add(j); } }); return out; };
+  const fuzzy = (re, prefer) => {
+    const c = H.map((h, j) => j).filter(j => re.test(H[j]) && ok(j));
+    c.sort((a, b) => (prefer && prefer.test(H[b]) ? 1 : 0) - (prefer && prefer.test(H[a]) ? 1 : 0));
+    if (c.length) { used.add(c[0]); return c[0]; }
+    return null;
+  };
+  const roles = {};
+  roles.type = pick("type", j => looksLikeTypeColumn(table.rows, j));
+  roles.status = pick("status");
+  roles.date = pickAll("date");
+  if (!roles.date.length) { const j = fuzzy(/date/, /trans|purchase|start/); if (j != null) roles.date = [j]; }
+  roles.debit = pick("debit");
+  roles.credit = pick("credit");
+  roles.amount = pick("amount");
+  if (roles.amount == null && roles.debit == null) roles.amount = fuzzy(/amount/);
+  roles.category = pick("category");
+  roles.desc = pickAll("desc");
+  if (!roles.desc.length) { const j = fuzzy(/desc|merchant|payee|narrat|name/); if (j != null) roles.desc = [j]; }
+  return roles;
+}
+// No header row (e.g. Wells Fargo): guess columns from what the values look like.
+function inferColumns(table) {
+  const sample = table.rows.filter(r => !r.malformed).slice(0, 50);
+  const W = table.width, frac = (j, test) => {
+    const v = sample.map(r => r.cells[j]).filter(x => String(x ?? "").trim() !== "");
+    return v.length ? v.filter(test).length / v.length : 0;
+  };
+  const isDate = x => !!parseBankDate(x, "MDY") || !!parseBankDate(x, "DMY");
+  const isAmt = x => !!parseBankAmount(x) && !isDate(x);
+  let date = null, amount = null, desc = null, bestLen = 0;
+  for (let j = 0; j < W; j++) if (date == null && frac(j, isDate) >= 0.8) date = j;
+  for (let j = 0; j < W; j++) if (j !== date && amount == null && frac(j, isAmt) >= 0.8) amount = j;
+  for (let j = 0; j < W; j++) {
+    if (j === date || j === amount) continue;
+    const len = sample.reduce((s, r) => s + String(r.cells[j] ?? "").length, 0) / (sample.length || 1);
+    if (len > bestLen && frac(j, x => /[A-Za-z]{3}/.test(String(x))) >= 0.5) { bestLen = len; desc = j; }
+  }
+  table.headers = Array.from({ length: W }, (_, j) => `Column ${j + 1}`);
+  return { date: date == null ? [] : [date], amount, desc: desc == null ? [] : [desc], debit: null, credit: null, type: null, status: null, category: null };
+}
+
+/* ---- reading individual values ---- */
+const MONTH_IDX = s => { const i = MONTHS.findIndex(m => m.toLowerCase() === String(s).slice(0, 3).toLowerCase()); return i >= 0 ? i + 1 : 0; };
+function parseBankDate(v, order) {
+  if (v == null) return null;
+  const s = String(v).trim().replace(/^"|"$/g, "");
+  let y, m, d, mt;
+  if ((mt = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) { y = +mt[1]; m = +mt[2]; d = +mt[3]; }
+  else if ((mt = s.match(/^(\d{4})(\d{2})(\d{2})/))) { y = +mt[1]; m = +mt[2]; d = +mt[3]; }          // OFX 20261128120000
+  else if ((mt = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})\b/))) {
+    const a = +mt[1], b = +mt[2]; y = +mt[3];
+    if (order === "DMY") { d = a; m = b; } else { m = a; d = b; }
+  }
+  else if ((mt = s.match(/^(\d{1,2})[\s-]([A-Za-z]{3,9})\.?[\s,-]+(\d{2}|\d{4})\b/))) { d = +mt[1]; m = MONTH_IDX(mt[2]); y = +mt[3]; }
+  else if ((mt = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/))) { m = MONTH_IDX(mt[1]); d = +mt[2]; y = +mt[3]; }
+  else return null;
+  if (y < 100) y += 2000;
+  if (!m) return null;
+  const out = `${y}-${pad(m)}-${pad(d)}`;
+  return ymd(parseYmd(out)) === out ? out : null;
+}
+// Returns { cents (signed), hint: "in" | "out" | null } or null. Handles $1,234.56  (12.34)  -12.34  12.34-  12,34  12.34 CR
+function parseBankAmount(v) {
+  if (v == null || v === "" || typeof v === "boolean") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? { cents: Math.round(v * 100), hint: null } : null;
+  let s = String(v).trim(), neg = false, hint = null;
+  if (!s) return null;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  const crdr = s.match(/\s*\b(CR|DR)\.?$/i);
+  if (crdr) { hint = crdr[1].toUpperCase() === "CR" ? "in" : "out"; s = s.slice(0, crdr.index); }
+  s = s.replace(/USD|EUR|GBP|CAD|AUD|MXN|[\s$€£¥]/gi, "");
+  if (s.startsWith("-")) { neg = !neg; s = s.slice(1); } else if (s.startsWith("+")) s = s.slice(1);
+  if (s.endsWith("-")) { neg = !neg; s = s.slice(0, -1); }
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d+,\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");  // 1.234,56 style
+  else s = s.replace(/,/g, "");
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const cents = Math.round(parseFloat(s) * 100);
+  return { cents: neg ? -cents : cents, hint };
+}
+// What a "type" column value says about direction.
+function typeDirection(v) {
+  const t = normText(v);
+  if (!t) return null;
+  if (/\b(XFER|TRANSFER|ATM|PMT|PAYMENT|QUICKPAY|ZELLE)\b/.test(t)) return "skip";
+  if (/\b(CREDIT|CR|DEPOSIT|DEP|DIRECTDEP|INT|INTEREST|DIV|DIVIDEND|RETURN|REFUND|REVERSAL|ADJUSTMENT)\b/.test(t)) return "in";
+  if (/\b(DEBIT|DR|SALE|PURCHASE|POS|WITHDRAWAL|FEE|SRVCHG|DIRECTDEBIT|CHECK|DSLIP)\b/.test(t)) return "out";
+  return null;
+}
+// Some banks put the real purchase date inside the description ("... Date 11/28/26",
+// "PURCHASE AUTHORIZED ON 11/28"). Use it only if it's 0-10 days before the posted date.
+function dateFromDescription(desc, postDate) {
+  const up = String(desc).toUpperCase();
+  let m, cand = null;
+  if ((m = up.match(/\bDATE\s+(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/))) {
+    let y = +m[3]; if (y < 100) y += 2000; cand = `${y}-${pad(+m[1])}-${pad(+m[2])}`;
+  } else if ((m = up.match(/\b(?:AUTHORIZED ON|PURCHASE ON)\s+(\d{1,2})\/(\d{1,2})(?!\/)/))) {
+    const py = +postDate.slice(0, 4), pm = +postDate.slice(5, 7), mo = +m[1];
+    cand = `${mo > pm ? py - 1 : py}-${pad(mo)}-${pad(+m[2])}`;
+  }
+  if (!cand || ymd(parseYmd(cand)) !== cand) return null;
+  const diff = daysBetween(cand, postDate);
+  return diff >= 0 && diff <= 10 ? cand : null;
+}
+const US_STATES = new Set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split(" "));
+// Turn "WITHDRAWAL DEBIT CARD Signature Debit CHICK-FIL-A #03687 LAS VEGAS NV Date 11/28/26 2"
+// into "Chick-Fil-A Las Vegas". Strips card/store numbers so no account digits are ever stored.
+function cleanMerchant(desc) {
+  let s = String(desc ?? "").toUpperCase().replace(/\s+/g, " ").trim();
+  s = s.replace(/\s+DATE\s+\d.*$/, "")                                   // "... Date 11/28/26 2"
+       .replace(/\s+\d{1,2}\/\d{1,2}\/\d{2,4}(\s+\d{1,2}:\d{2}.*)?$/, "")  // "... 12/3/2026 12:00:00 AM"
+       .replace(/\b\d{3}[-.]\d{3}[-.]\d{4}\b/g, "")                       // phone numbers
+       .replace(/\bCARD\s*(?:#|X+)?\s*\d{4}\b/g, "")                       // "CARD 1234"
+       .replace(/X{2,}\d+/g, "");
+  const boiler = /^(?:WITHDRAWAL|PURCHASE|DEBIT|POS|CHECKCARD|CHECK CARD|CARD|SIGNATURE|VISA|MASTERCARD|RECURRING|PREAUTHORIZED|AUTHORIZED ON \d{1,2}\/\d{1,2}(?:\/\d{2,4})?|PURCHASE ON \d{1,2}\/\d{1,2}|PIN|ACH|TRANSACTION|DBT|PURCH|#\s*\d+|\d[\d/:#-]*)(?:\s+|$)/;
+  for (let k = 0; k < 15 && boiler.test(s); k++) s = s.replace(boiler, "");
+  s = s.replace(/^(?:SQ|SQU|TST|DD|SP|PP|PAYPAL|WL|IC|BT|LS|CKO|FS|PY|SPO|GOOGLE|APPLE PAY|APL PAY|PAR)\s*\*\s*/, "")
+       .replace(/#\s*\d+/g, "")
+       .replace(/\b[A-Z]{0,3}\d{3,}[A-Z\d]*\b/g, "")        // store/card/reference ids: 03687, S386330000000000, F1234
+       .replace(/\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\s*$/, "")   // trailing "11/24"
+       .replace(/\*/g, " ").replace(/\s+/g, " ").trim();
+  const words = s.split(" ");
+  if (words.length > 1 && US_STATES.has(words[words.length - 1])) words.pop();
+  s = words.join(" ").trim().slice(0, 60);
+  return s.toLowerCase().replace(/(^|[\s\-/&.])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+}
+function classifyBank(normDesc, bankCat) {
+  for (const pass of ["brands", "generic"])
+    for (const r of COMPILED_RULES) for (const [k, re] of r[pass])
+      if (re.test(normDesc)) return { category: r.category, matched: true, why: `Matched “${k}”` };
+  const bc = String(bankCat ?? "").replace(/_/g, " ");
+  if (bc)
+    for (const h of BANK_CATEGORY_HINTS) if (h.re.test(bc)) return { category: h.category, matched: true, why: `Bank category “${bc.slice(0, 40)}”` };
+  return { category: "other", matched: false, why: "No keyword match" };
+}
+
+/* ---- the main pass: every row becomes a purchase candidate or a skipped row with a reason ---- */
+function analyzeBankTable(table, roles, signOverride) {
+  const get = (r, i) => (i == null ? "" : r.cells[i]);
+  const today = todayStr();
+  // Date order: any first number > 12 means day-first; any second number > 12 means month-first.
+  let order = null, sawDot = false, sawAmbiguous = false;
+  for (const r of table.rows) for (const i of roles.date) {
+    const m = String(get(r, i) ?? "").trim().match(/^(\d{1,2})([-/.])(\d{1,2})[-/.]\d{2,4}/);
+    if (!m) continue;
+    sawAmbiguous = true;
+    if (m[2] === ".") sawDot = true;
+    if (+m[1] > 12) order = order || "DMY"; else if (+m[3] > 12) order = order || "MDY";
+  }
+  const orderGuessed = !order && sawAmbiguous;
+  order = order || (sawDot ? "DMY" : "MDY");
+  // Sign: with a single Amount column and no type, most rows are spending, so the majority sign = money out.
+  let neg = 0, pos = 0;
+  if (roles.amount != null) for (const r of table.rows) {
+    if (r.malformed || (roles.type != null && typeDirection(get(r, roles.type)))) continue;
+    const a = parseBankAmount(get(r, roles.amount));
+    if (a && !a.hint) { if (a.cents < 0) neg++; else if (a.cents > 0) pos++; }
+  }
+  const usesSign = neg + pos > 0;
+  const negIsOut = signOverride != null ? signOverride === "negative" : neg >= pos;
+
+  const existing = new Set(entries.map(e => `${e.date}|${e.amountCents}|${e.note.toLowerCase()}`));
+  const candidates = [], skipped = [];
+  for (const r of table.rows) {
+    const descRaw = roles.desc.map(i => get(r, i)).filter(x => x != null && String(x).trim() !== "").join(" ");
+    const merchant = cleanMerchant(roles.desc.length ? get(r, roles.desc[0]) || descRaw : "") || "Bank purchase";
+    const skip = (reason, extra = {}) => skipped.push({ n: r.n, merchant, reason, ...extra });
+    if (r.malformed) { skip("Couldn't read this row (wrong number of columns)"); continue; }
+    const st = roles.status == null ? "" : get(r, roles.status);
+    if (st === true || /pending|authori[sz]|hold|processing/i.test(String(st ?? "")) || /\bPENDING\b/i.test(descRaw)) { skip("Pending"); continue; }
+
+    let date = null;
+    for (const i of roles.date) { date = parseBankDate(get(r, i), order); if (date) break; }
+    // direction & amount
+    let dir = null, cents = null;
+    if (roles.debit != null || roles.credit != null) {
+      const d = parseBankAmount(get(r, roles.debit)), c = parseBankAmount(get(r, roles.credit));
+      if (d && d.cents !== 0) { dir = "out"; cents = Math.abs(d.cents); }
+      else if (c && c.cents !== 0) { dir = "in"; cents = Math.abs(c.cents); }
+    }
+    if (dir == null && roles.amount != null) {
+      const a = parseBankAmount(get(r, roles.amount));
+      if (a && a.cents !== 0) {
+        cents = Math.abs(a.cents);
+        const td = roles.type != null ? typeDirection(get(r, roles.type)) : null;
+        if (td === "skip") { skip("Not a purchase (transfer or payment type)", { date, cents }); continue; }
+        dir = td || a.hint || ((a.cents < 0) === negIsOut ? "out" : "in");
+      }
+    }
+    if (cents == null) { skip("No amount", { date }); continue; }
+    if (dir === "in") { skip("Money in (deposit, credit or refund)", { date, cents }); continue; }
+    const nd = normText(descRaw);
+    const np = COMPILED_SKIPS.find(([, re]) => re.test(nd));
+    if (np) { skip(`Not a purchase (“${np[0]}”)`, { date, cents }); continue; }
+    if (!date) { skip("Unreadable date", { cents }); continue; }
+    let dateNote = null;
+    const better = dateFromDescription(descRaw, date);
+    if (better && better !== date) { date = better; dateNote = "purchase date from description"; }
+    if (date > today) { skip("Date is in the future", { date, cents }); continue; }
+    if (date < MIN_DATE) { skip("Date before 2000", { date, cents }); continue; }
+    if (cents > MAX_CENTS) { skip("Over $100,000", { date, cents }); continue; }
+
+    const key = merchantKey(merchant);
+    const rule = merchantRules.get(key);
+    let cls;
+    if (rule) cls = { category: rule.category, matched: true, why: "Your remembered choice" };   // your choice beats every other rule
+    else {
+      cls = classifyBank(nd, roles.category == null ? "" : get(r, roles.category));
+      if (cents < SMALL_PURCHASE.underCents && !(cls.matched && SMALL_PURCHASE.keepIfMatched.includes(cls.category)))
+        cls = { category: SMALL_PURCHASE.category, matched: true,
+          why: `Under ${fmt(SMALL_PURCHASE.underCents)}` + (cls.matched ? ` (keyword said ${CAT_LABEL[cls.category]})` : "") };
+    }
+    const dup = existing.has(`${date}|${cents}|${merchant.toLowerCase()}`);
+    candidates.push({ n: r.n, date, dateNote, cents, merchant, key, category: cls.category, matched: cls.matched,
+      origMatched: cls.matched, userSet: false, why: cls.why, dup, repaired: r.repaired, selected: cls.matched && !dup });
+  }
+  candidates.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  return { candidates, skipped, order, orderGuessed, sawAmbiguous, usesSign, negIsOut, signAuto: signOverride == null };
+}
+
+/* ---- review dialog ---- */
+let bank = null;   // { fileName, table, roles, analysis }
+
+function readBankFile(file) {
+  if (!file) return;
+  if (file.size > MAX_IMPORT_BYTES) { setStatus("bank-status", "That file is too large (over 5 MB). Export a shorter date range.", "err"); return; }
+  const reader = new FileReader();
+  reader.onerror = () => setStatus("bank-status", "Couldn't read that file.", "err");
+  reader.onload = () => {
+    try {
+      const text = String(reader.result);
+      const head = text.replace(/^﻿/, "").trimStart();
+      let table;
+      if (/^OFXHEADER|<OFX>/i.test(head.slice(0, 2000)) || /\.(ofx|qfx)$/i.test(file.name)) table = tableFromOfx(text);
+      else if (head.startsWith("{") || head.startsWith("[")) table = tableFromJson(text);
+      else table = tableFromCsv(text);
+      let roles = table.headers ? mapColumns(table) : inferColumns(table);
+      if (table.headers && (!roles.date.length || (roles.amount == null && roles.debit == null && roles.credit == null)) && table.width) {
+        roles = inferColumns(table);        // header row wasn't useful; fall back to guessing from values
+      }
+      if (!roles.date.length || (roles.amount == null && roles.debit == null && roles.credit == null))
+        throw new BankError("Couldn't find a date column and an amount column. Columns found: " +
+          (table.headers || []).slice(0, 12).map(h => `“${h}”`).join(", "));
+      bank = { fileName: file.name, table, roles, analysis: analyzeBankTable(table, roles, null) };
+      setStatus("bank-status", "", "");
+      renderBankDialog();
+      $("bank-dialog").showModal();
+    } catch (err) {
+      setStatus("bank-status", err instanceof BankError ? err.message : "Something went wrong reading that file. Is it a bank CSV, OFX/QFX or JSON export?", "err");
+    }
+  };
+  reader.readAsText(file);
+}
+
+function bankRow(c) {
+  const box = el("input", { type: "checkbox", "aria-label": `Add ${fmt(c.cents)} ${c.merchant} on ${c.date}` });
+  box.checked = c.selected;
+  box.addEventListener("change", () => { c.selected = box.checked; updateBankCount(); });
+  c._box = box;
+  const sel = el("select", { "aria-label": `Category for ${c.merchant}` }, CATEGORIES.map(k => el("option", { value: k.key }, k.label)));
+  sel.value = c.category;
+  sel.addEventListener("change", () => applyBankChoice(c, sel.value));
+  c._sel = sel;
+  const whyCell = el("td", { class: "why" }, c.why);
+  c._why = whyCell;
+  return el("tr", null,
+    el("td", null, box),
+    el("td", null, c.date, c.dateNote ? el("div", { class: "why" }, c.dateNote) : null),
+    el("td", { class: "l" }, c.merchant, c.dup ? el("span", { class: "pill" }, "already in your log") : null,
+      c.repaired ? el("span", { class: "pill" }, "row repaired") : null),
+    el("td", null, fmt(c.cents)),
+    el("td", { class: "l" }, sel),
+    whyCell);
+}
+function bankTable(list) {
+  return el("div", { style: "overflow-x:auto" }, el("table", { class: "bank-table" },
+    el("thead", null, el("tr", null, el("th", null, el("span", { class: "visually-hidden" }, "Add")), el("th", null, "Date"),
+      el("th", { class: "l" }, "Merchant (saved as note)"), el("th", null, "Amount"), el("th", { class: "l" }, "Category"), el("th", { class: "l" }, "Why"))),
+    el("tbody", null, list.map(bankRow))));
+}
+function renderBankDialog() {
+  const { table, roles, analysis: a, fileName } = bank;
+  const matched = a.candidates.filter(c => c.matched), unmatched = a.candidates.filter(c => !c.matched);
+  const H = table.headers || [];
+  const colName = i => `“${H[i]}”`;
+  const usedIdx = new Set([...roles.date, ...roles.desc, roles.amount, roles.debit, roles.credit, roles.type, roles.status, roles.category].filter(i => i != null));
+  const ignored = H.filter((_, i) => !usedIdx.has(i));
+  const info = [
+    `Format: ${table.kind}` + (table.headerLine ? `, header on line ${table.headerLine}` : table.kind.startsWith("CSV") ? ", no header row (columns guessed from their values)" : ""),
+    `Date ← ${roles.date.map(colName).join(" then ")}` + (a.sawAmbiguous ? ` · read as ${a.order === "MDY" ? "month/day/year" : "day/month/year"}${a.orderGuessed ? " (assumed; no day above 12 to confirm)" : ""}` : ""),
+    roles.desc.length ? `Description ← ${roles.desc.map(colName).join(" + ")}` : "No description column found, so nothing can be auto-matched",
+    roles.debit != null || roles.credit != null
+      ? `Money out ← ${roles.debit != null ? colName(roles.debit) : "—"} · money in ← ${roles.credit != null ? colName(roles.credit) : "—"}`
+      : `Amount ← ${colName(roles.amount)}` + (roles.type != null ? ` · direction from ${colName(roles.type)}` : ""),
+    roles.status != null ? `Pending check ← ${colName(roles.status)}` : "No status column, so pending rows can't be detected unless the description says PENDING",
+    roles.category != null ? `Bank's own category ← ${colName(roles.category)} (used only when no keyword matches)` : null,
+    ignored.length ? `Never read or stored: ${ignored.slice(0, 15).map(h => `“${h}”`).join(", ")}` : null,
+  ].filter(Boolean);
+
+  const kids = [
+    el("h2", { id: "bank-title" }, "Review bank import"),
+    el("p", { class: "sub" }, `${fileName}: ${table.rows.length} row${table.rows.length === 1 ? "" : "s"} read. `,
+      `${matched.length} matched purchase${matched.length === 1 ? "" : "s"}, ${unmatched.length} other purchase${unmatched.length === 1 ? "" : "s"}, ${a.skipped.length} skipped. `,
+      "Only date, amount, category and merchant name are saved."),
+  ];
+  if (a.usesSign) {
+    const sel = el("select", { id: "bank-sign", style: "width:auto" },
+      el("option", { value: "negative" }, "negative (−12.50)"), el("option", { value: "positive" }, "positive (12.50)"));
+    sel.value = a.negIsOut ? "negative" : "positive";
+    sel.addEventListener("change", () => { bank.analysis = analyzeBankTable(table, roles, sel.value); renderBankDialog(); });
+    kids.push(el("p", { style: "margin:10px 0 0" }, el("label", { for: "bank-sign", style: "display:inline;margin-right:6px" }, "Spending shows in this file as"), sel,
+      el("span", { class: "why", style: "margin-left:8px" }, a.signAuto ? "(detected from the majority of rows; change it if purchases are being skipped as “money in”)" : "")));
+  }
+  kids.push(el("details", { class: "bank-section", open: true },
+    el("summary", null, `Matched purchases (${matched.length})`),
+    matched.length ? bankTable(matched) : el("p", { class: "empty" }, "None matched the keyword rules. Check “Other purchases” below.")));
+  if (unmatched.length) kids.push(el("details", { class: "bank-section" },
+    el("summary", null, `Other purchases (${unmatched.length}), unticked. Tick any you want to add`), bankTable(unmatched)));
+  if (a.skipped.length) kids.push(el("details", { class: "bank-section" },
+    el("summary", null, `Skipped rows (${a.skipped.length})`),
+    el("div", { style: "overflow-x:auto" }, el("table", { class: "bank-table" },
+      el("thead", null, el("tr", null, el("th", { class: "l" }, "Row"), el("th", null, "Date"), el("th", { class: "l" }, "Merchant"), el("th", null, "Amount"), el("th", { class: "l" }, "Reason"))),
+      el("tbody", null, a.skipped.map(s => el("tr", null, el("td", { class: "l" }, String(s.n)), el("td", null, s.date || "—"),
+        el("td", { class: "l" }, s.merchant), el("td", null, s.cents != null ? fmt(s.cents) : "—"), el("td", { class: "why" }, s.reason))))))));
+  kids.push(el("details", { class: "bank-section" }, el("summary", null, "How the file was read"),
+    el("ul", { class: "read-info" }, info.map(t => el("li", null, t)))));
+  $("bank-body").replaceChildren(...kids);
+  updateBankCount();
+}
+function updateBankCount() {
+  const n = bank ? bank.analysis.candidates.filter(c => c.selected).length : 0;
+  $("bank-count").textContent = `${n} selected`;
+  $("bank-confirm").textContent = n === 1 ? "Add 1 purchase" : `Add ${n} purchases`;
+  $("bank-confirm").disabled = n === 0;
+}
+function confirmBankImport() {
+  if (!bank) return;
+  const chosen = bank.analysis.candidates.filter(c => c.selected);
+  const added = [];
+  let rejected = 0;
+  for (const c of chosen) {
+    const e = cleanEntry({ amountCents: c.cents, category: c.category, date: c.date, note: c.merchant });   // same validation as everything else
+    if (e) added.push(e); else rejected++;
+  }
+  const before = entries;
+  entries = entries.concat(added);           // merge: never replaces what's already logged
+  if (!save()) { entries = before; return; }
+  // Learn from what you did: rows whose category you changed, and unmatched rows you ticked.
+  const learned = new Set();
+  for (const c of chosen) {
+    if (!(c.userSet || !c.origMatched) || c.category === SMALL_PURCHASE.category || c.merchant === "Bank purchase" || !c.key) continue;
+    rememberMerchant(c.key, c.merchant, c.category);
+    learned.add(c.key);
+  }
+  if (learned.size) saveRules();
+  $("bank-dialog").close();
+  bank = null;
+  setStatus("bank-status", `Added ${added.length} purchase${added.length === 1 ? "" : "s"} from your bank file` + (rejected ? `; ${rejected} failed validation` : "") +
+    (learned.size ? `. Remembered ${learned.size} merchant${learned.size === 1 ? "" : "s"} for next time.` : "."), "ok");
+  renderAll();
+  renderRules();
+}
+
+/* ---------------------- remembered merchant choices ----------------------
+   When you change a category in the bank review screen (or tick a purchase that
+   matched nothing), the app remembers "this merchant → this category" in this
+   browser and applies it on every later import, ahead of the keyword lists.     */
+const RULES_KEY = "smallSpendsBigPicture.merchantRules.v1";
+const MAX_RULES = 1000;
+let merchantRules = new Map();          // key (normalized merchant name) → { key, name, category }
+const merchantKey = name => normText(name).slice(0, 80);
+function cleanRule(r) {
+  if (!r || typeof r !== "object") return null;
+  const key = typeof r.key === "string" ? r.key : "";
+  if (!key || key.length > 80 || !/^[A-Z0-9 ]+$/.test(key)) return null;
+  if (validateCategory(r.category) || r.category === SMALL_PURCHASE.category) return null;
+  const name = typeof r.name === "string" && r.name.length <= 60 ? r.name : key;
+  return { key, name, category: r.category };
+}
+function loadRules() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RULES_KEY) || "[]");
+    if (Array.isArray(list)) for (const r of list.slice(-MAX_RULES)) { const c = cleanRule(r); if (c) merchantRules.set(c.key, c); }
+  } catch { merchantRules = new Map(); }
+}
+function saveRules() {
+  try { localStorage.setItem(RULES_KEY, JSON.stringify([...merchantRules.values()])); return true; }
+  catch { setStatus("bank-status", "Couldn't save your remembered merchants (storage full or disabled).", "err"); return false; }
+}
+function rememberMerchant(key, name, category) {
+  merchantRules.delete(key);                                   // re-insert so the newest choice is last
+  merchantRules.set(key, { key, name, category });
+  while (merchantRules.size > MAX_RULES) merchantRules.delete(merchantRules.keys().next().value);
+}
+// A category change in the review screen applies to every row from the same merchant in this file
+// (except rows you've already set by hand), and ticks them.
+function applyBankChoice(src, category) {
+  const remembered = category !== SMALL_PURCHASE.category;
+  for (const c of bank.analysis.candidates) {
+    if (c !== src && (c.key !== src.key || c.userSet)) continue;
+    c.category = category; c.userSet = true;
+    if (!c.dup) c.selected = true;
+    c.why = c === src
+      ? (remembered ? "Your choice (will be remembered)" : "Your choice (not remembered: Small depends on amount)")
+      : "Same merchant as your choice";
+    if (c._sel) c._sel.value = category;
+    if (c._box) c._box.checked = c.selected;
+    if (c._why) c._why.textContent = c.why;
+  }
+  updateBankCount();
+}
+function renderRules() {
+  const list = [...merchantRules.values()].sort((a, b) => a.name.localeCompare(b.name));
+  $("rules-summary").textContent = `Remembered merchants (${list.length})`;
+  if (!list.length) {
+    $("rules-list").replaceChildren(el("p", { class: "empty", style: "font-size:.88rem" },
+      "None yet. When you change a category in the bank review screen, the app remembers that merchant here."));
+    return;
+  }
+  $("rules-list").replaceChildren(
+    el("div", { style: "overflow-x:auto;max-height:260px;overflow-y:auto" }, el("table", { class: "bank-table" },
+      el("tbody", null, list.map(r => el("tr", null,
+        el("td", { class: "l" }, r.name),
+        el("td", { class: "l" }, CAT_LABEL[r.category]),
+        el("td", null, el("button", { type: "button", class: "link", "aria-label": `Forget ${r.name}`, onclick: () => {
+          if (!confirm(`Forget “${r.name}” → ${CAT_LABEL[r.category]}? Future imports will go back to the keyword rules for it.`)) return;
+          merchantRules.delete(r.key); saveRules(); renderRules();
+        } }, "Forget"))))))),
+    el("button", { type: "button", class: "danger", style: "margin-top:8px", onclick: () => {
+      if (!confirm(`Forget all ${list.length} remembered merchants? Your logged purchases are not affected.`)) return;
+      merchantRules = new Map(); saveRules(); renderRules();
+    } }, "Forget all"));
+}
+
 /* ------------------------------ wiring ------------------------------ */
 function renderAll() { renderTotals(); renderChart(); renderProjection(); renderEntries(); }
  
@@ -832,6 +1545,11 @@ function init() {
   $("btn-import").addEventListener("click", () => $("file-import").click());
   $("file-import").addEventListener("change", ev => { importJson(ev.target.files[0]); ev.target.value = ""; });
   $("btn-clear").addEventListener("click", clearAll);
+  $("btn-bank").addEventListener("click", () => $("file-bank").click());
+  $("file-bank").addEventListener("change", ev => { readBankFile(ev.target.files[0]); ev.target.value = ""; });
+  $("bank-cancel").addEventListener("click", () => $("bank-dialog").close());
+  $("bank-confirm").addEventListener("click", confirmBankImport);
+  $("bank-dialog").addEventListener("close", () => { bank = null; });
   const setMode = m => {
     chartMode = m;
     $("chart-weekly").setAttribute("aria-pressed", m === "weekly");
@@ -850,6 +1568,8 @@ function init() {
   window.addEventListener("resize", () => { $("tooltip").style.display = "none"; });
  
   load();
+  loadRules();
+  renderRules();
   renderAll();
 }
 init();
